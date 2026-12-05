@@ -1,0 +1,30 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@v1
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: sdk/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: forge build --sizes
+      - run: forge test -vv
+      - run: pnpm install --frozen-lockfile
+        working-directory: sdk
+      - name: End to end on a local anvil (JS signer against the contract)
+        run: |
+          anvil --port 8545 --silent &
+          sleep 2
+          HEIGHT=4 node sdk/e2e.mjs http://127.0.0.1:8545

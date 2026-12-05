@@ -1,0 +1,10 @@
+{
+  "name": "hyquard-wots",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Winternitz one-time key tree, Merkle proofs and signing for HyquardVault.",
+  "license": "Apache-2.0",
+  "dependencies": { "@noble/hashes": "^1.8.0", "viem": "^2.58.8" },
+  "packageManager": "pnpm@12.16.1"
+}
