@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.0 · 2026-12-07
+
+- Withdrawal delay: `HyquardVaultFactory.createGuarded(root, seed, height, delay, guardian)` makes a vault with a delay of up to 30 days. `queue` checks both keys and uses the leaf; `execute` pays out after the delay; `cancel` stops a queued withdrawal.
+- Guardian: an optional account that can only cancel. It cannot queue, execute or rotate.
+- Key tree rotation: `rotate(newRoot, newSeed, newHeight, leaf, sig, proof)` replaces the tree with the owner and one leaf of the current tree. New digest `HYQ_ROTATE_V1` binds the current root and the new tree.
+- Used leaves are stored per root, so a rotation back to an old root cannot replay used leaves.
+- No change to the withdrawal digest (`HYQ_WITHDRAW_V1`) or to `sdk/wots.mjs`. `create(root, seed, height)` makes the same no-delay vault as v0.1.0.
+- The constructor has two new arguments (`delay`, `guardian`). Root, seed and height move from immutable to storage; create gas is now 1,297,658.
+- 17 Foundry tests (8 new). `sdk/e2e.mjs` now also runs a rotation and a delayed vault with a guardian; it passed on mainnet forks of HyperEVM and Elysium.
+
 ## v0.1.0 · 2026-12-05
 
 - First public release. Prototype, not audited.

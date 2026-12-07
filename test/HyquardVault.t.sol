@@ -183,6 +183,154 @@ contract HyquardVaultTest is Test {
         vault.withdraw(address(0), bob, 1 ether, 6, s, short);
     }
 
+    // ---- v0.2: withdrawal delay + guardian ----
+
+    function _guarded(uint256 d, address g) internal returns (HyquardVault gv) {
+        HyquardVaultFactory factory = new HyquardVaultFactory();
+        vm.prank(owner);
+        gv = factory.createGuarded(_root(), SEED, H, d, g);
+        vm.deal(address(gv), 10 ether);
+    }
+
+    function _gsig(HyquardVault gv, uint256 leaf, uint256 amt) internal view returns (bytes32[67] memory) {
+        return Wots.sign(SECRET, SEED, leaf, gv.digest(leaf, address(0), bob, amt));
+    }
+
+    function test_delay_queueThenExecute() public {
+        address g = makeAddr("guardian");
+        HyquardVault gv = _guarded(1 days, g);
+        bytes32[67] memory s = _gsig(gv, 0, 1 ether);
+        vm.startPrank(owner);
+        vm.expectRevert(HyquardVault.DelayActive.selector);
+        gv.withdraw(address(0), bob, 1 ether, 0, s, _proof(0));
+        uint256 id = gv.queue(address(0), bob, 1 ether, 0, s, _proof(0));
+        assertTrue(gv.isUsed(0));
+        vm.expectRevert(HyquardVault.TooEarly.selector);
+        gv.execute(id);
+        vm.warp(block.timestamp + 1 days);
+        gv.execute(id);
+        assertEq(bob.balance, 1 ether);
+        vm.expectRevert(HyquardVault.NotPending.selector);
+        gv.execute(id);
+    }
+
+    /// Both keys stolen: the thief queues a withdrawal, the guardian stops it inside the delay.
+    function test_delay_guardianCancels() public {
+        address g = makeAddr("guardian");
+        HyquardVault gv = _guarded(1 days, g);
+        bytes32[67] memory s = _gsig(gv, 1, 5 ether);
+        vm.prank(owner);
+        uint256 id = gv.queue(address(0), bob, 5 ether, 1, s, _proof(1));
+        vm.prank(bob);
+        vm.expectRevert(HyquardVault.NotOwnerOrGuardian.selector);
+        gv.cancel(id);
+        vm.prank(g);
+        gv.cancel(id);
+        vm.warp(block.timestamp + 2 days);
+        vm.prank(owner);
+        vm.expectRevert(HyquardVault.NotPending.selector);
+        gv.execute(id);
+        assertEq(bob.balance, 0);
+        vm.prank(owner); // the cancelled leaf stays used
+        vm.expectRevert(HyquardVault.LeafUsed.selector);
+        gv.queue(address(0), bob, 5 ether, 1, s, _proof(1));
+    }
+
+    function test_delay_guardianCannotMoveFunds() public {
+        address g = makeAddr("guardian");
+        HyquardVault gv = _guarded(1 hours, g);
+        bytes32[67] memory s = _gsig(gv, 2, 1 ether);
+        vm.startPrank(g);
+        vm.expectRevert(HyquardVault.NotOwner.selector);
+        gv.queue(address(0), bob, 1 ether, 2, s, _proof(2));
+        vm.expectRevert(HyquardVault.NotOwner.selector);
+        gv.execute(0);
+    }
+
+    function test_noDelay_queueRejected() public {
+        bytes32[67] memory s = _sig(0, address(0), bob, 1 ether);
+        bytes32[] memory p = _proof(0);
+        vm.prank(owner);
+        vm.expectRevert(HyquardVault.NoDelay.selector);
+        vault.queue(address(0), bob, 1 ether, 0, s, p);
+    }
+
+    function test_revert_guardianWithoutDelay() public {
+        vm.expectRevert(bytes("guardian needs a delay"));
+        new HyquardVault(owner, _root(), SEED, H, 0, bob);
+    }
+
+    // ---- v0.2: key tree rotation ----
+
+    bytes32 constant SECRET2 = keccak256("second tree");
+    bytes32 constant SEED2 = keccak256("second seed");
+
+    function _root2() internal pure returns (bytes32) {
+        // height 1: two leaves
+        return keccak256(abi.encodePacked(Wots.leafHash(SECRET2, SEED2, 0), Wots.leafHash(SECRET2, SEED2, 1)));
+    }
+
+    function _rotate(uint256 leaf, bytes32 newRoot, bytes32 newSeed, uint256 newH) internal {
+        bytes32[67] memory s = Wots.sign(SECRET, SEED, leaf, vault.rotateDigest(leaf, newRoot, newSeed, newH));
+        vm.prank(owner);
+        vault.rotate(newRoot, newSeed, newH, leaf, s, _proof(leaf));
+    }
+
+    function test_rotate_newTreeWorksOldTreeFails() public {
+        bytes32 r2 = _root2();
+        bytes32[67] memory oldSig = _sig(5, address(0), bob, 1 ether); // signed before rotation, never sent
+        bytes32[] memory oldProof = _proof(5);
+        _rotate(7, r2, SEED2, 1);
+        assertEq(vault.root(), r2);
+        assertEq(vault.pubSeed(), SEED2);
+        assertEq(vault.height(), 1);
+
+        bytes32[] memory p = new bytes32[](1);
+        p[0] = Wots.leafHash(SECRET2, SEED2, 1);
+        bytes32[67] memory s = Wots.sign(SECRET2, SEED2, 0, vault.digest(0, address(0), bob, 1 ether));
+        vm.startPrank(owner);
+        vault.withdraw(address(0), bob, 1 ether, 0, s, p);
+        assertEq(bob.balance, 1 ether);
+
+        vm.expectRevert(HyquardVault.BadLeaf.selector); // old tree proof has the old height
+        vault.withdraw(address(0), bob, 1 ether, 5, oldSig, oldProof);
+    }
+
+    /// A rotation back to an old root does not reopen the leaves already used under that root.
+    function test_rotate_backToOldRootKeepsUsedLeaves() public {
+        bytes32 r1 = _root();
+        bytes32[67] memory s0 = _sig(0, address(0), bob, 1 ether);
+        bytes32[] memory p0 = _proof(0);
+        vm.prank(owner);
+        vault.withdraw(address(0), bob, 1 ether, 0, s0, p0);
+        _rotate(1, _root2(), SEED2, 1);
+        // rotate back with leaf 0 of tree 2
+        bytes32[] memory p = new bytes32[](1);
+        p[0] = Wots.leafHash(SECRET2, SEED2, 1);
+        bytes32[67] memory rs = Wots.sign(SECRET2, SEED2, 0, vault.rotateDigest(0, r1, SEED, H));
+        vm.startPrank(owner);
+        vault.rotate(r1, SEED, H, 0, rs, p);
+        assertTrue(vault.isUsed(0) && vault.isUsed(1));
+        vm.expectRevert(HyquardVault.LeafUsed.selector);
+        vault.withdraw(address(0), bob, 1 ether, 0, s0, p0);
+    }
+
+    function test_revert_rotateTamperedOrNotOwner() public {
+        bytes32 r2 = _root2();
+        bytes32[67] memory s = Wots.sign(SECRET, SEED, 3, vault.rotateDigest(3, r2, SEED2, 1));
+        bytes32[] memory p = _proof(3);
+        vm.prank(bob);
+        vm.expectRevert(HyquardVault.NotOwner.selector);
+        vault.rotate(r2, SEED2, 1, 3, s, p);
+        vm.startPrank(owner);
+        vm.expectRevert(HyquardVault.BadSignature.selector); // attacker's root, owner's signature
+        vault.rotate(keccak256("attacker root"), SEED2, 1, 3, s, p);
+        bytes32[67] memory ws = _sig(4, address(0), bob, 1 ether);
+        bytes32[] memory p4 = _proof(4);
+        vm.expectRevert(HyquardVault.BadSignature.selector); // a withdraw signature cannot rotate
+        vault.rotate(r2, SEED2, 1, 4, ws, p4);
+    }
+
     /// Gas for a production-sized tree (2^20 = 1,048,576 withdrawals). Siblings are random:
     /// the root is rebuilt from leaf 0 + proof, which is all the verifier sees.
     function test_gas_height20(uint256 amount) public {
@@ -195,7 +343,7 @@ contract HyquardVaultTest is Test {
             node = keccak256(abi.encodePacked(node, p[i]));
         }
         vm.prank(owner);
-        HyquardVault big = new HyquardVault(owner, node, seed, 20);
+        HyquardVault big = new HyquardVault(owner, node, seed, 20, 0, address(0));
         vm.deal(address(big), 1 ether);
         bytes32[67] memory s = Wots.sign(SECRET, seed, 0, big.digest(0, address(0), bob, amount));
         vm.prank(owner);
