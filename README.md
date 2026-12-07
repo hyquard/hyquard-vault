@@ -58,9 +58,9 @@ anvil --fork-url https://rpc.hyperliquid.xyz/evm --port 8545 &   # also https://
 | | |
 |---|---|
 | Unit tests | 17 of 17 pass: the 9 v0.1.0 tests plus queue and execute, guardian cancel, guardian cannot move funds, no queue without a delay, no guardian without a delay, rotation (new tree works, old tree fails), rotation back to an old root keeps used leaves, tampered rotation |
-| Mainnet forks (2026-12-07) | HyperEVM 999 and Elysium 99901: factory, vault, deposit, 3 JS-signed withdrawals, replay rejected, rotation, a withdrawal with the new tree, old tree rejected, delayed vault (early execute rejected, execute after the delay, guardian cancel). v0.1.0 also passed on Robinhood Chain 4663 |
-| Withdraw gas (receipt, height 6) | 196,890 to 249,544 on the 2 forks |
-| Rotate gas (receipt) | 198,627 to 202,923 |
+| Mainnet forks (2026-12-07) | HyperEVM 999, Elysium 99901 and Robinhood Chain 4663: factory, vault, deposit, 3 JS-signed withdrawals, replay rejected, rotation, a withdrawal with the new tree, old tree rejected, delayed vault (early execute rejected, execute after the delay, guardian cancel). |
+| Withdraw gas (receipt, height 6) | 196,890 to 256,018 on the 3 forks |
+| Rotate gas (receipt) | 198,627 to 213,561 |
 | Withdraw execution gas (height 20) | about 268,700 |
 | Vault create gas | 1,297,658 (v0.1.0: 682,634; the root, seed and height are now storage so they can rotate) |
 | JS keygen, 1,024 keys | 8.8 s (Node, @noble/hashes) |
